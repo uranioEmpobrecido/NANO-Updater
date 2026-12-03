@@ -1,9 +1,9 @@
 {
   "product": "MU-X1",
-  "version": "0.25",
+  "version": "0.26",
   "date": "2026-12-03",
-  "file": "firmware/mu-x1-0.25.bin",
-  "size": 253208,
-  "sha256": "32707604b43659776b0d3229604ffc85387c050f3485a7e7808482bed18fc827",
-  "built": "2026-12-03T15:42:47Z"
+  "file": "firmware/mu-x1-0.26.bin",
+  "size": 253336,
+  "sha256": "909a9794e5139f738dd5d585b7e936967168d4e98d25413203107a95fd912eea",
+  "built": "2026-12-03T16:18:41Z"
 }
