@@ -1,8 +1,8 @@
 {
   "product": "CICLE",
-  "built": "2026-12-02T15:25:23Z",
-  "date": "2026-12-02",
+  "built": "2026-12-03T11:36:02Z",
+  "date": "2026-12-03",
   "file": "firmware/CICLE.bin",
-  "size": 698640,
-  "sha256": "e4c3ebc2ac92d69e9a47d8070a49dd4e143185e662cb0e9836a99a50f2d66acc"
+  "size": 703724,
+  "sha256": "45955edb522ee7bfead21f980437068d180aa674b4b8ca665b733409035ba265"
 }
