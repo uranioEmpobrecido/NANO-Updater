@@ -1,9 +1,9 @@
 {
   "product": "FX-DR2",
-  "version": "1.4",
-  "date": "2026-10-26",
-  "file": "firmware/fx-dr2-1.4.bin",
-  "size": 145784,
-  "sha256": "6c24982940bd7fe594b904f5e84b445e334e2171a742ec957ead7909b0b3cd72",
-  "built": "2026-10-26T15:20:16Z"
+  "version": "1.5",
+  "date": "2026-12-03",
+  "file": "firmware/fx-dr2-1.5.bin",
+  "size": 163760,
+  "sha256": "3655d3c5792125e760caeac6b9a83a6fb8ff8c642b5778f6cdb28cd86ab42dbe",
+  "built": "2026-12-03T14:59:36Z"
 }
