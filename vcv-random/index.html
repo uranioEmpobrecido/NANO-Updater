@@ -187,8 +187,8 @@
   </ol>
 
   <!-- The presets in a file and back (products.json "presets"): not a step of the update, so no
-       number and no dash. They go through a flash sector the firmware never uses, which the
-       module itself fills (EXPORT) and empties (it imports what it finds there when it starts). -->
+       number and no dash. They go through a flash sector the firmware never uses, where the module
+       keeps a copy of its presets, and imports a file it finds there when it starts. -->
   <section class="step" id="pk" hidden>
     <h2><span>Presets</span></h2>
     <p id="pkLead"></p>
@@ -197,8 +197,8 @@
       <li id="pkLoadHow"></li>
     </ul>
     <div class="row">
-      <button class="primary" id="pkSave" disabled>Save presets</button>
-      <button class="primary" id="pkLoad" disabled>Load presets</button>
+      <button class="primary" id="pkSave" disabled>Read presets</button>
+      <button class="primary" id="pkLoad" disabled>Send a file</button>
       <input type="file" id="pkFile" hidden>
     </div>
     <p class="status" id="pkStatus" role="status" aria-live="polite"></p>
@@ -228,7 +228,7 @@
 
 // This page's build, stamped by build.py. products.json (never cached) names the current one: a
 // copy the browser or the CDN kept from an older publish reloads itself as the new one.
-const PAGE_ID = "7620663e4751";
+const PAGE_ID = "5b5790ca9dd4";
 
 // Firmware signing. Every firmware.json is signed with NANO's Ed25519 key, whose private half
 // never leaves an offline machine. Below is its public half. The page refuses any firmware whose
@@ -708,16 +708,20 @@ $("connect").addEventListener("click", async () => {
 });
 
 // ---------------------------------------------------------------------------------------------
-// Presets: the module's own copy of its preset bank, in a flash sector of its own.
-// The module writes it there on EXPORT and reads it back when it starts, if the page left one
-// waiting. Its layout (little-endian; CICLE's App/Src/persist.c, "The bank through the NANO
-// Updater"):
-//    0  magic "CPBK", written last         4  waiting: 0xFFFFFFFF to load, 0 once loaded
+// Presets: the module's own copy of its preset bank, in a flash sector of its own, always up
+// to date, and a file the page leaves there for it to import when it starts. The layout
+// (little-endian; CICLE's App/Src/persist.c, "The bank's copy in flash"):
+//    0  magic "CPBK", written last         4  waiting: 0xFFFFFFFF to import, 0 otherwise
 //    8  format (1)  10 slots  12 slot size  14 names size
 //   16  payload size  20 the module's settings version  22 reserved  24 which slots hold a preset
 //   28  CRC-32 of bytes 8..27 and the payload           32  the payload: the slots, then the names
-// The file is those bytes as they are, with "waiting" at 0. The page checks the shape and the
-// CRC; whether the settings version is one it can read, only the module knows: it says so.
+// That is the BASE. After it, from the next 16-byte boundary, the LOG: a record for each slot (or
+// the names, as "slot" = slots) the module wrote since, 16 bytes of head — magic "CPRC" written
+// last, the slot and the data's length as half-words, the data's CRC-32, the used-slot bits as
+// they were — and the data, to the next 16. The last record of a slot is what it holds. The
+// last word of the sector is 0 when the module could not keep the copy (a restart remakes it).
+// A file is a base alone, the log played into it, with "waiting" at 0. The page checks the
+// shape and the CRCs; whether the settings version is one it can read, only the module knows.
 // ---------------------------------------------------------------------------------------------
 const CRC_TABLE = (() => {
   const t = new Uint32Array(256);
@@ -761,14 +765,38 @@ function bankRead(b) {
   }
   return { ...h, list };
 }
+// The module's copy as it is now: the base with the log played into it, as a file would hold it.
+function bankFromCopy(s) {
+  const pk = P.presets, h = bankHead(s);
+  if (h.why) return h;
+  if (crc32(s.subarray(8, 28), s.subarray(PK_HEAD, h.total)) !== h.crc) return { why: "damaged" };
+  const v = new DataView(s.buffer, s.byteOffset, s.byteLength);
+  if (v.getUint32(s.length - 4, true) !== 0xffffffff) return { why: "stale" };
+  const out = s.slice(0, h.total), end = s.length - 16;
+  let used = h.used, p = (h.total + 15) & ~15;
+  while (p + 16 <= end && v.getUint32(p, true) !== 0xffffffff) {
+    const kind = v.getUint16(p + 4, true), len = v.getUint16(p + 6, true);
+    if (String.fromCharCode(...s.subarray(p, p + 4)) !== pk.record || kind > h.slots ||
+        len !== (kind < h.slots ? h.slotSize : h.namesSize) || p + 16 + len > end ||
+        crc32(s.subarray(p + 16, p + 16 + len)) !== v.getUint32(p + 8, true)) return { why: "damaged" };
+    out.set(s.subarray(p + 16, p + 16 + len), PK_HEAD + kind * h.slotSize);
+    used = v.getUint32(p + 12, true);
+    p += 16 + ((len + 15) & ~15);
+  }
+  const o = new DataView(out.buffer);
+  o.setUint32(4, 0, true);                        // "waiting": a file is never waiting
+  o.setUint32(24, used >>> 0, true);
+  o.setUint32(28, crc32(out.subarray(8, 28), out.subarray(PK_HEAD)), true);
+  return { ...bankRead(out), bytes: out };
+}
 const presetsSaid = list => list.length === 1 ? `1 preset (${list[0]})` : list.length ? `${list.length} presets (${list.join(", ")})` : "no presets";
 function pkStatus(text, kind) { setStatus($("pkStatus"), text, kind); }
 
 function presetsCard() {
   const pk = P.presets, dev = P.device || "device";
-  $("pkLead").textContent = `Keep the ${P.name}'s presets in a file, and load them back. Updating the firmware never touches them.`;
-  $("pkSaveHow").textContent = `To save them: ${pk.export} Then do steps 1 and 2 here, and press Save presets.`;
-  $("pkLoadHow").textContent = `To load them: do steps 1 and 2, press Load presets and pick the file. They replace all the presets on the ${P.name}. It restarts and loads them: its screen says IMPORTING, then IMPORTED.`;
+  $("pkLead").textContent = `Read the ${P.name}'s presets into a file, or send it a file to replace them all. Updating the firmware never touches them.`;
+  $("pkSaveHow").textContent = `To read them: do steps 1 and 2, and press Read presets. You get a ${pk.ext} file to keep.`;
+  $("pkLoadHow").textContent = `To send a file: do steps 1 and 2, press Send a file and pick a ${pk.ext} file. It replaces all the presets on the ${P.name}, which restarts and loads them: its screen says IMPORTING, then IMPORTED.`;
   $("pkFile").accept = pk.ext;
   $("pk").hidden = false;
 }
@@ -780,27 +808,23 @@ $("pkSave").addEventListener("click", async () => {
   try {
     pkStatus("Reading…");
     await dfu.idle();
-    let b = await dfu.read(addr, PK_HEAD, () => {});
-    const h = bankHead(b);
-    if (h.why) {
-      pkStatus(h.why === "none"
-        ? `There are no exported presets on this ${P.name}. ${pk.export} Then do steps 1 and 2 again.`
-        : `The presets exported on this ${P.name} cannot be read here (${h.why === "format" ? "a newer format" : "damaged"}). Export them again.`, "err");
+    const b = await dfu.read(addr, pk.size, f => pkStatus(`Reading… ${Math.round(f * 100)}%`));
+    const bank = bankFromCopy(b);
+    if (bank.why) {
+      pkStatus({
+        none: `This ${P.name} has no copy of its presets yet. It makes one when it starts with the firmware this page installs: update it (step ${$("s3").querySelector(".num").textContent}), let it start, then do steps 1 and 2 again.`,
+        format: `This page cannot read the presets of this ${P.name}'s firmware. Reload the page and try again.`,
+        damaged: `This ${P.name}'s copy of its presets could not be read. Press RESET, let it start (it makes the copy again), then do steps 1 and 2 again.`,
+        stale: `This ${P.name}'s copy of its presets is out of date. Press RESET, let it start (it brings the copy up to date), then do steps 1 and 2 again.`,
+      }[bank.why], "err");
     } else {
-      b = await dfu.read(addr, h.total, f => pkStatus(`Reading… ${Math.round(f * 100)}%`));
-      const bank = bankRead(b);
-      if (bank.why) pkStatus(`The presets exported on this ${P.name} are damaged. Export them again.`, "err");
-      else {
-        const file = b.slice(0, bank.total);
-        file.fill(0, 4, 8);                       // "waiting": a file is never waiting
-        const d = new Date(), pad = n => String(n).padStart(2, "0");
-        const name = `${pk.file} ${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}${pk.ext}`;
-        const a = document.createElement("a");
-        a.href = URL.createObjectURL(new Blob([file], { type: "application/octet-stream" }));
-        a.download = name; document.body.appendChild(a); a.click(); a.remove();
-        setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-        pkStatus(`Saved ${name}: ${presetsSaid(bank.list)}. They are as they were when you exported them.`, "ok");
-      }
+      const d = new Date(), pad = n => String(n).padStart(2, "0");
+      const name = `${pk.file} ${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}${pk.ext}`;
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([bank.bytes], { type: "application/octet-stream" }));
+      a.download = name; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+      pkStatus(`Saved ${name}: ${presetsSaid(bank.list)}.`, "ok");
     }
   } catch (e) {
     dfu = null;
@@ -818,14 +842,14 @@ $("pkFile").addEventListener("change", async ev => {
   const b = new Uint8Array(await f.arrayBuffer());
   const bank = bankRead(b);
   if (bank.why) {
-    pkStatus(`${f.name} cannot be loaded: ` + ({ none: `it is not a ${P.name} presets file`,
+    pkStatus(`${f.name} cannot be sent: ` + ({ none: `it is not a ${P.name} presets file`,
       format: "it was made by a newer firmware", damaged: "it is damaged" })[bank.why] + ".", "err");
     return;
   }
   // The sector must lie beyond anything a firmware update writes.
   if (addr < hex(P.address) + (P.maxSize || Infinity)) { pkStatus("This page is set up wrong: tell NANO.", "err"); return; }
-  if (!confirm(`Load ${f.name} into the ${P.name}?\n\nIt holds ${presetsSaid(bank.list)}.\nThey replace all the presets on the ${P.name}.`)) {
-    pkStatus("Nothing was loaded."); return;
+  if (!confirm(`Send ${f.name} to the ${P.name}?\n\nIt holds ${presetsSaid(bank.list)}.\nThey replace all the presets on the ${P.name}.`)) {
+    pkStatus("Nothing was sent."); return;
   }
   const img = b.slice(0, bank.total);
   img.fill(0xff, 4, 8);                           // waiting: the module loads it when it starts
@@ -845,8 +869,8 @@ $("pkFile").addEventListener("change", async ev => {
     pkStatus(`Done. The ${P.name} restarts and loads ${presetsSaid(bank.list)}: its screen says IMPORTING, then IMPORTED. If it does not, update its firmware (step ${$("s3").querySelector(".num").textContent}): it loads them when it starts.`, "ok");
   } catch (e) {
     pkStatus(/check failed/.test(e.message)
-      ? `The presets did not read back as written (${e.message}). Do steps 1 and 2 again and load them again.`
-      : `The connection was lost. Do steps 1 and 2 again and load them again.`, "err");
+      ? `The presets did not read back as written (${e.message}). Do steps 1 and 2 again and send the file again.`
+      : `The connection was lost. Do steps 1 and 2 again and send the file again.`, "err");
   }
   dfu = null; busy = false;
   setStatus($("connStatus"), "");
