@@ -186,6 +186,24 @@
     </li>
   </ol>
 
+  <!-- The presets in a file and back (products.json "presets"): not a step of the update, so no
+       number and no dash. They go through a flash sector the firmware never uses, which the
+       module itself fills (EXPORT) and empties (it imports what it finds there when it starts). -->
+  <section class="step" id="pk" hidden>
+    <h2><span>Presets</span></h2>
+    <p id="pkLead"></p>
+    <ul>
+      <li id="pkSaveHow"></li>
+      <li id="pkLoadHow"></li>
+    </ul>
+    <div class="row">
+      <button class="primary" id="pkSave" disabled>Save presets</button>
+      <button class="primary" id="pkLoad" disabled>Load presets</button>
+      <input type="file" id="pkFile" hidden>
+    </div>
+    <p class="status" id="pkStatus" role="status" aria-live="polite"></p>
+  </section>
+
   <details id="help" hidden>
     <summary>If something goes wrong</summary>
     <ul id="helpList">
@@ -210,7 +228,7 @@
 
 // This page's build, stamped by build.py. products.json (never cached) names the current one: a
 // copy the browser or the CDN kept from an older publish reloads itself as the new one.
-const PAGE_ID = "56c166ae39ea";
+const PAGE_ID = "7620663e4751";
 
 // Firmware signing. Every firmware.json is signed with NANO's Ed25519 key, whose private half
 // never leaves an offline machine. Below is its public half. The page refuses any firmware whose
@@ -489,6 +507,7 @@ function refresh() {
   else $("flash").textContent = "Update";
   $("flash").disabled = !(firmware && dfu) || busy;
   $("connect").disabled = busy || !navigator.usb || !(firmware || builds.length > 1);
+  $("pkSave").disabled = $("pkLoad").disabled = !dfu || busy;
   dashes();
 }
 // The page dashes in the header, one per step: done, the one to do now, the rest.
@@ -584,6 +603,7 @@ async function start() {
   $("s3text").textContent = `Do not unplug or power off the ${dev} until it finishes. It takes a few seconds.`;
   if (P.steps.exit) { const li = document.createElement("li"); li.textContent = P.steps.exit; $("helpList").appendChild(li); }
   $("steps").hidden = false; $("help").hidden = false; $("adv").hidden = false;
+  if (P.presets && P.bootloader === "stm32-rom") presetsCard();
   if (!navigator.usb) $("nousb").hidden = false;
 
   try {
@@ -684,6 +704,152 @@ $("connect").addEventListener("click", async () => {
     try { await device.close(); } catch (e2) {}
     setStatus($("connStatus"), "The device could not be opened. Is another program using it?", "err");
   }
+  refresh();
+});
+
+// ---------------------------------------------------------------------------------------------
+// Presets: the module's own copy of its preset bank, in a flash sector of its own.
+// The module writes it there on EXPORT and reads it back when it starts, if the page left one
+// waiting. Its layout (little-endian; CICLE's App/Src/persist.c, "The bank through the NANO
+// Updater"):
+//    0  magic "CPBK", written last         4  waiting: 0xFFFFFFFF to load, 0 once loaded
+//    8  format (1)  10 slots  12 slot size  14 names size
+//   16  payload size  20 the module's settings version  22 reserved  24 which slots hold a preset
+//   28  CRC-32 of bytes 8..27 and the payload           32  the payload: the slots, then the names
+// The file is those bytes as they are, with "waiting" at 0. The page checks the shape and the
+// CRC; whether the settings version is one it can read, only the module knows: it says so.
+// ---------------------------------------------------------------------------------------------
+const CRC_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; }
+  return t;
+})();
+function crc32(...parts) {
+  let c = 0xffffffff;
+  for (const b of parts) for (let i = 0; i < b.length; i++) c = CRC_TABLE[(c ^ b[i]) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+const PK_HEAD = 32;
+// The header alone: how long the whole is, or why it is not one.
+function bankHead(b) {
+  const pk = P.presets;
+  if (b.length < PK_HEAD || String.fromCharCode(...b.subarray(0, 4)) !== pk.magic) return { why: "none" };
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  const h = { format: v.getUint16(8, true), slots: v.getUint16(10, true), slotSize: v.getUint16(12, true),
+              namesSize: v.getUint16(14, true), payload: v.getUint32(16, true), used: v.getUint32(24, true),
+              crc: v.getUint32(28, true) };
+  if (h.format !== pk.format) return { why: "format" };
+  if (!h.slots || h.slots > 32 || h.payload !== h.slots * h.slotSize + h.namesSize || PK_HEAD + h.payload > pk.size)
+    return { why: "damaged" };
+  h.total = PK_HEAD + h.payload;
+  return h;
+}
+// The whole: checked, and what it holds ("P1 BASS LINE", "P2", ...).
+function bankRead(b) {
+  const h = bankHead(b);
+  if (h.why) return h;
+  if (b.length < h.total) return { why: "damaged" };
+  if (crc32(b.subarray(8, 28), b.subarray(PK_HEAD, h.total)) !== h.crc) return { why: "damaged" };
+  const names = PK_HEAD + h.slots * h.slotSize + 8, len = Math.floor((h.namesSize - 12) / h.slots);
+  const list = [];
+  for (let k = 0; k < h.slots; k++) {
+    if (!(h.used >>> k & 1)) continue;
+    let n = "";
+    for (let i = 0; i < len - 1; i++) { const c = b[names + k * len + i]; if (!c) break; n += c >= 32 && c < 127 ? String.fromCharCode(c) : " "; }
+    n = n.trim();
+    list.push(`P${k + 1}` + (n ? ` ${n}` : ""));
+  }
+  return { ...h, list };
+}
+const presetsSaid = list => list.length === 1 ? `1 preset (${list[0]})` : list.length ? `${list.length} presets (${list.join(", ")})` : "no presets";
+function pkStatus(text, kind) { setStatus($("pkStatus"), text, kind); }
+
+function presetsCard() {
+  const pk = P.presets, dev = P.device || "device";
+  $("pkLead").textContent = `Keep the ${P.name}'s presets in a file, and load them back. Updating the firmware never touches them.`;
+  $("pkSaveHow").textContent = `To save them: ${pk.export} Then do steps 1 and 2 here, and press Save presets.`;
+  $("pkLoadHow").textContent = `To load them: do steps 1 and 2, press Load presets and pick the file. They replace all the presets on the ${P.name}. It restarts and loads them: its screen says IMPORTING, then IMPORTED.`;
+  $("pkFile").accept = pk.ext;
+  $("pk").hidden = false;
+}
+
+$("pkSave").addEventListener("click", async () => {
+  if (!dfu || busy) return;
+  const pk = P.presets, addr = hex(pk.address);
+  busy = true; refresh();
+  try {
+    pkStatus("Reading…");
+    await dfu.idle();
+    let b = await dfu.read(addr, PK_HEAD, () => {});
+    const h = bankHead(b);
+    if (h.why) {
+      pkStatus(h.why === "none"
+        ? `There are no exported presets on this ${P.name}. ${pk.export} Then do steps 1 and 2 again.`
+        : `The presets exported on this ${P.name} cannot be read here (${h.why === "format" ? "a newer format" : "damaged"}). Export them again.`, "err");
+    } else {
+      b = await dfu.read(addr, h.total, f => pkStatus(`Reading… ${Math.round(f * 100)}%`));
+      const bank = bankRead(b);
+      if (bank.why) pkStatus(`The presets exported on this ${P.name} are damaged. Export them again.`, "err");
+      else {
+        const file = b.slice(0, bank.total);
+        file.fill(0, 4, 8);                       // "waiting": a file is never waiting
+        const d = new Date(), pad = n => String(n).padStart(2, "0");
+        const name = `${pk.file} ${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}${pk.ext}`;
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(new Blob([file], { type: "application/octet-stream" }));
+        a.download = name; document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+        pkStatus(`Saved ${name}: ${presetsSaid(bank.list)}. They are as they were when you exported them.`, "ok");
+      }
+    }
+  } catch (e) {
+    dfu = null;
+    setStatus($("connStatus"), "");
+    pkStatus(`The connection was lost. Do steps 1 and 2 again.`, "err");
+  }
+  busy = false; refresh();
+});
+
+$("pkLoad").addEventListener("click", () => { if (dfu && !busy) { $("pkFile").value = ""; $("pkFile").click(); } });
+$("pkFile").addEventListener("change", async ev => {
+  const f = ev.target.files[0];
+  if (!f || !dfu || busy) return;
+  const pk = P.presets, addr = hex(pk.address);
+  const b = new Uint8Array(await f.arrayBuffer());
+  const bank = bankRead(b);
+  if (bank.why) {
+    pkStatus(`${f.name} cannot be loaded: ` + ({ none: `it is not a ${P.name} presets file`,
+      format: "it was made by a newer firmware", damaged: "it is damaged" })[bank.why] + ".", "err");
+    return;
+  }
+  // The sector must lie beyond anything a firmware update writes.
+  if (addr < hex(P.address) + (P.maxSize || Infinity)) { pkStatus("This page is set up wrong: tell NANO.", "err"); return; }
+  if (!confirm(`Load ${f.name} into the ${P.name}?\n\nIt holds ${presetsSaid(bank.list)}.\nThey replace all the presets on the ${P.name}.`)) {
+    pkStatus("Nothing was loaded."); return;
+  }
+  const img = b.slice(0, bank.total);
+  img.fill(0xff, 4, 8);                           // waiting: the module loads it when it starts
+  busy = true; refresh();
+  try {
+    await dfu.idle();
+    pkStatus("Erasing…");
+    await dfu.erase(addr, pk.size, () => {});
+    // The header last: cut off halfway, the module finds nothing to load.
+    await dfu.write(addr + PK_HEAD, img.subarray(PK_HEAD), x => pkStatus(`Writing… ${Math.round(x * 100)}%`));
+    await dfu.write(addr, img.subarray(0, PK_HEAD), () => {});
+    const back = await dfu.read(addr, img.length, () => pkStatus("Checking…"));
+    for (let i = 0; i < img.length; i++)
+      if (back[i] !== img[i]) throw new Error(`check failed at 0x${(addr + i).toString(16)}`);
+    pkStatus(`Restarting the ${P.device || "device"}…`);
+    await dfu.leave(hex(P.address));
+    pkStatus(`Done. The ${P.name} restarts and loads ${presetsSaid(bank.list)}: its screen says IMPORTING, then IMPORTED. If it does not, update its firmware (step ${$("s3").querySelector(".num").textContent}): it loads them when it starts.`, "ok");
+  } catch (e) {
+    pkStatus(/check failed/.test(e.message)
+      ? `The presets did not read back as written (${e.message}). Do steps 1 and 2 again and load them again.`
+      : `The connection was lost. Do steps 1 and 2 again and load them again.`, "err");
+  }
+  dfu = null; busy = false;
+  setStatus($("connStatus"), "");
   refresh();
 });
 

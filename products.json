@@ -193,7 +193,7 @@
           "0x08100000"
         ]
       ],
-      "maxSize": 1048576,
+      "maxSize": 917504,
       "steps": {
         "mode": [
           "Connect the module's USB to the computer, with the module powered.",
@@ -201,10 +201,19 @@
         ],
         "connect": "Use the module's USB, straight to the computer, with no hub in between.",
         "exit": "To leave DFU mode without updating, press RESET."
+      },
+      "presets": {
+        "address": "0x080E0000",
+        "size": 131072,
+        "magic": "CPBK",
+        "format": 1,
+        "file": "CICLE presets",
+        "ext": ".cicle",
+        "export": "On the CICLE, go to MASTER, the PRESETS page, and turn PARAM to the last row, EXPORT. Push PARAM, push it again to confirm, and wait for EXPORTED."
       }
     }
   },
-  "page": "56c166ae39ea",
+  "page": "7620663e4751",
   "tester": {
     "salt": "56c47e221c420965",
     "hash": "993172960ff51ec7514408cb0e50470f9244e525cc48762ecad28fe280ba198f"
