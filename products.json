@@ -52,7 +52,7 @@
       "chip": "STM32H750 (Daisy)"
     },
     "mu-x1": {
-      "name": "MU-X1",
+      "name": "Master Unit",
       "unreleased": true,
       "description": "Work in progress",
       "device": "pedal",
