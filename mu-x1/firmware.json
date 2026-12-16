@@ -1,9 +1,9 @@
 {
   "product": "Master Unit",
-  "version": "0.27",
+  "version": "0.28",
   "date": "2026-12-16",
-  "file": "firmware/mu-x1-0.27.bin",
-  "size": 386140,
-  "sha256": "4fdf96249aed1819996b9a09c04ff8c3227d84327bef4d787e164b5fb6ee9efc",
-  "built": "2026-12-16T16:41:50Z"
+  "file": "firmware/mu-x1-0.28.bin",
+  "size": 386236,
+  "sha256": "2c786ac1870a6e141439e7a29faeebf48c41809a11ad92bf8056224a04157a5b",
+  "built": "2026-12-16T17:08:14Z"
 }
