@@ -1,9 +1,9 @@
 {
-  "product": "MU-X1",
-  "version": "0.26",
-  "date": "2026-12-03",
-  "file": "firmware/mu-x1-0.26.bin",
-  "size": 253336,
-  "sha256": "909a9794e5139f738dd5d585b7e936967168d4e98d25413203107a95fd912eea",
-  "built": "2026-12-03T16:18:41Z"
+  "product": "Master Unit",
+  "version": "0.27",
+  "date": "2026-12-16",
+  "file": "firmware/mu-x1-0.27.bin",
+  "size": 386140,
+  "sha256": "4fdf96249aed1819996b9a09c04ff8c3227d84327bef4d787e164b5fb6ee9efc",
+  "built": "2026-12-16T16:41:50Z"
 }
